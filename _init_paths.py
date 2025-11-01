@@ -1,9 +1,14 @@
 import os.path as osp
 import sys
 import os
+import glob
 
-if os.listdir('data/cache/'):
-    os.system('rm data/cache/*')
+cache_dir = './data/cache/'
+if os.path.exists(cache_dir):
+    files = glob.glob(os.path.join(cache_dir, '*'))
+    for f in files:
+        os.remove(f)
+
 
 def add_path(path):
     if path not in sys.path:

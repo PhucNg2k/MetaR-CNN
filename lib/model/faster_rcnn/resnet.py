@@ -230,9 +230,12 @@ def resnet152(pretrained=False):
     model.load_state_dict(model_zoo.load_url(model_urls['resnet152']))
   return model
 
+from tqdm import tqdm
+
+
 class resnet(_fasterRCNN):
   def __init__(self, classes, num_layers=101, pretrained=False, class_agnostic=False,meta_train=True,meta_test=None,meta_loss=None):
-    self.model_path = 'data/pretrained_model/resnet101_caffe.pth'
+    self.model_path = '/home/putinphuc/ZaloAI-Drone/MetaR-CNN/data/pretrained_model/resnet101_caffe.pth'
     self.dout_base_model = 1024
     self.pretrained = pretrained
     self.class_agnostic = class_agnostic
@@ -245,10 +248,25 @@ class resnet(_fasterRCNN):
   def _init_modules(self):
     resnet = resnet101()
 
-    if self.pretrained == True:
-      print("Loading pretrained weights from %s" %(self.model_path))
+    # if self.pretrained == True:
+    #   print("\nLoading pretrained weights from %s" %(self.model_path))
+    #   state_dict = torch.load(self.model_path)
+    #   resnet.load_state_dict({k:v for k,v in state_dict.items() if k in resnet.state_dict()})
+    #   print("resnet pretrain loaded!")
+
+    if self.pretrained:
+      print("\nLoading pretrained weights from %s" % self.model_path)
       state_dict = torch.load(self.model_path)
-      resnet.load_state_dict({k:v for k,v in state_dict.items() if k in resnet.state_dict()})
+
+      # Wrap the dictionary comprehension with tqdm
+      filtered_state_dict = {}
+      for k in tqdm(state_dict, desc="Loading weights"):
+          if k in resnet.state_dict():
+              filtered_state_dict[k] = state_dict[k]
+
+      resnet.load_state_dict(filtered_state_dict)
+      print("resnet pretrain loaded!")
+
 
     # Build resnet.
     self.meta_conv1 = nn.Conv2d(4, 64, kernel_size=7, stride=2, padding=3, bias=False)

@@ -131,8 +131,10 @@ class _ProposalTargetLayer(nn.Module):
         offset = torch.arange(0, batch_size)*gt_boxes.size(1)
         offset = offset.view(-1, 1).type_as(gt_assignment) + gt_assignment
 
-        labels = gt_boxes[:,:,4].contiguous().view(-1).index(offset.view(-1))\
-                                                            .view(batch_size, -1)
+        # Use tensor indexing instead of .index() method (which doesn't exist in PyTorch)
+        gt_labels_flat = gt_boxes[:,:,4].contiguous().view(-1)
+        offset_flat = offset.view(-1)
+        labels = gt_labels_flat[offset_flat].view(batch_size, -1)
 
         labels_batch = labels.new(batch_size, rois_per_image).zero_()
         rois_batch  = all_rois.new(batch_size, rois_per_image, 5).zero_() # get rois_per_image front of rois

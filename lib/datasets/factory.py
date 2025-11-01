@@ -19,7 +19,7 @@ from datasets.pascal_voc import pascal_voc
 for year in ['2007', '2012']:
   for split in ['train', 'val', 'trainval', 'test','shots', 'train_first_split', 'train_second_split', 'train_third_split']:
     name = 'voc_{}_{}'.format(year, split)
-    __sets[name] = (lambda split=split, year=year: pascal_voc(split, year))
+    __sets[name] = (lambda split=split, year=year: pascal_voc(split, year)) #  lazy loading
 
 
 for year in ['2014']:
@@ -31,6 +31,8 @@ for year in ['2017']:
   for split in ['train', 'val']:
     name = 'coco_{}_{}'.format(year, split)
     __sets[name] = (lambda split=split, year=year: coco(split, year))
+
+############################################################### 
 
 def get_imdb(name):
   """Get an imdb (image database) by name."""

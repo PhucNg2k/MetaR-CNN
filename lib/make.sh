@@ -8,13 +8,17 @@ export CFLAGS="-std=c99"
 python setup.py build_ext --inplace
 rm -rf build
 
-CUDA_ARCH="-gencode arch=compute_30,code=sm_30 \
-           -gencode arch=compute_35,code=sm_35 \
-           -gencode arch=compute_50,code=sm_50 \
-           -gencode arch=compute_52,code=sm_52 \
-           -gencode arch=compute_60,code=sm_60 \
-           -gencode arch=compute_61,code=sm_61 "
-           	   # -gencode arch=compute_70,code=sm_70 ""
+# Target modern NVIDIA architectures; add/remove as needed for your hardware
+# Common recent archs:
+#   Turing   (RTX 20xx)   -> sm_75
+#   Ampere   (RTX 30xx)   -> sm_86
+#   Ada      (RTX 40xx)   -> sm_89
+#   Hopper   (H100)       -> sm_90
+CUDA_ARCH="-gencode arch=compute_75,code=sm_75 \
+           -gencode arch=compute_80,code=sm_80 \
+           -gencode arch=compute_86,code=sm_86 \
+           -gencode arch=compute_89,code=sm_89 \
+           -gencode arch=compute_90,code=sm_90 "
 
 # compile NMS
 cd model/nms/src

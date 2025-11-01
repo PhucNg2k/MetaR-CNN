@@ -118,6 +118,7 @@ class pascal_voc(imdb):
         """
         Return the default path where PASCAL VOC is expected to be installed.
         """
+        return cfg.DATA_DIR
         return os.path.join(cfg.DATA_DIR, 'VOCdevkit' + self._year)
 
     def gt_roidb(self):
@@ -284,7 +285,8 @@ class pascal_voc(imdb):
             with open(filename, 'wt') as f:
                 for im_ind, index in enumerate(self.image_index):
                     dets = all_boxes[cls_ind][im_ind]
-                    if dets == []:
+                    # Fix: robust check for empty detections
+                    if dets is None or (hasattr(dets, 'size') and dets.size == 0) or (isinstance(dets, list) and len(dets) == 0):
                         continue
                     # the VOCdevkit expects 1-based indices
                     for k in xrange(dets.shape[0]):

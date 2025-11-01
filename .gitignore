@@ -9,3 +9,14 @@ output*
 split*
 result*
 *.sh
+
+data
+
+checkpoiclearnt
+
+
+first
+
+__pycache__
+
+*.pyc

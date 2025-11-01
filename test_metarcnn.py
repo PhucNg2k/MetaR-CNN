@@ -24,7 +24,7 @@ from roi_data_layer.roidb import combined_roidb
 from roi_data_layer.roibatchLoader import roibatchLoader
 from model.utils.config import cfg, cfg_from_file, cfg_from_list, get_output_dir
 from model.rpn.bbox_transform import clip_boxes
-from model.nms.nms_wrapper import nms
+from torchvision.ops import nms as tv_nms
 from model.rpn.bbox_transform import bbox_transform_inv
 from model.utils.net_utils import save_net, load_net, vis_detections, vis_detections_label_only
 
@@ -122,11 +122,16 @@ if __name__ == '__main__':
     elif args.dataset == "pascal_voc_0712":
         args.imdbval_name = "voc_2007_test"
         args.set_cfgs = ['ANCHOR_SCALES', '[8, 16, 32]', 'ANCHOR_RATIOS', '[0.5,1,2]', 'MAX_NUM_GT_BOXES', '20']
+    
     # the number of sets of metaclass
     cfg.TRAIN.META_TYPE = args.meta_type
-    args.cfg_file = "cfgs/res101_ms.yml"
+    
+    args.cfg_file = os.path.abspath("./cfgs/res101_ms.yml")
+    args.cfg_file = None
+
     if args.cfg_file is not None:
         cfg_from_file(args.cfg_file)
+    
     if args.set_cfgs is not None:
         cfg_from_list(args.set_cfgs)
 
@@ -201,37 +206,30 @@ if __name__ == '__main__':
     _t = {'im_detect': time.time(), 'misc': time.time()}
     det_file = os.path.join(output_dir, 'detections.pkl')
 
+    device = 'cuda' if args.cuda else 'cpu'
+
     for i in range(num_images):
         data = next(data_iter)
+
         im_data_list = []
         im_info_list = []
         gt_boxes_list = []
         num_boxes_list = []
-        # initilize the tensor holder here.
-        im_data = torch.FloatTensor(1)
-        im_info = torch.FloatTensor(1)
-        num_boxes = torch.LongTensor(1)
-        gt_boxes = torch.FloatTensor(1)
-        # ship to cuda
-        if args.cuda:
-            im_data = im_data.cuda()
-            im_info = im_info.cuda()
-            num_boxes = num_boxes.cuda()
-            gt_boxes = gt_boxes.cuda()
-        # make variable
-        im_data = Variable(im_data, volatile=True)
-        im_info = Variable(im_info, volatile=True)
-        num_boxes = Variable(num_boxes, volatile=True)
-        gt_boxes = Variable(gt_boxes, volatile=True)
-        im_data.data.resize_(data[0].size()).copy_(data[0])
-        im_info.data.resize_(data[1].size()).copy_(data[1])
-        gt_boxes.data.resize_(data[2].size()).copy_(data[2])
-        num_boxes.data.resize_(data[3].size()).copy_(data[3])
-
+        
+        
+        # Create tensors directly from data instead of resizing
+        im_data = Variable(data[0].to(device) if args.cuda else data[0])
+        im_info = Variable(data[1].to(device) if args.cuda else data[1])
+        gt_boxes = Variable(data[2].to(device) if args.cuda else data[2])
+        num_boxes = Variable(data[3].to(device) if args.cuda else data[3])
+        
         im_data_list.append(im_data)
         im_info_list.append(im_info)
         gt_boxes_list.append(gt_boxes)
         num_boxes_list.append(num_boxes)
+        
+        
+        
         det_tic = time.time()
         rois, \
         rpn_loss_cls, rpn_loss_box, \
@@ -323,7 +321,8 @@ if __name__ == '__main__':
                     cls_boxes = pred_boxes[inds][:, j * 4:(j + 1) * 4]
                 cls_dets = torch.cat((cls_boxes, cls_scores.unsqueeze(1)), 1)
                 cls_dets = cls_dets[order]
-                keep = nms(cls_dets, cfg.TEST.NMS)
+                # torchvision.ops.nms expects boxes [N, 4] and scores [N]
+                keep = tv_nms(cls_dets[:, :4], cls_dets[:, 4], cfg.TEST.NMS)
                 cls_dets = cls_dets[keep.view(-1).long()]
                 if vis:
                     im2show = vis_detections_label_only(im2show, imdb.classes[j], cls_dets.cpu().numpy(), 0.3)

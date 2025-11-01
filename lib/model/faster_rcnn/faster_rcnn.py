@@ -12,14 +12,144 @@ from torch.autograd import Variable
 import numpy as np
 from model.utils.config import cfg
 from model.rpn.rpn import _RPN
-from model.roi_pooling.modules.roi_pool import _RoIPooling
-from model.roi_crop.modules.roi_crop import _RoICrop
-from model.roi_align.modules.roi_align import RoIAlignAvg
 from model.rpn.proposal_target_layer_cascade import _ProposalTargetLayer
+from torchvision.ops import roi_align as tv_roi_align, roi_pool as tv_roi_pool
 import time
 import pdb
-from model.utils.net_utils import _smooth_l1_loss, _crop_pool_layer, _affine_grid_gen, _affine_theta
+from model.utils.net_utils import _smooth_l1_loss
+# Removed _crop_pool_layer, _affine_grid_gen, _affine_theta as they're no longer needed
+# (crop mode now uses roi_align instead of custom CUDA crop operations)
 import pickle
+
+
+# Torchvision wrapper classes for ROI operations
+class TVRoIAlignAvg(nn.Module):
+    """Wrapper for torchvision.ops.roi_align to match the old RoIAlignAvg interface."""
+    def __init__(self, pooled_h, pooled_w, spatial_scale):
+        super(TVRoIAlignAvg, self).__init__()
+        self.output_size = (pooled_h, pooled_w)
+        self.spatial_scale = spatial_scale
+
+    def forward(self, features, rois5):
+        # rois5: [K, 5] with (batch_idx, x1, y1, x2, y2)
+        # torchvision.ops.roi_align accepts List[Tensor[N, 4]] format where each tensor is for one batch
+        batch_indices = rois5[:, 0].long()
+        boxes = rois5[:, 1:5]  # [K, 4] with (x1, y1, x2, y2)
+        
+        # Group boxes by batch index
+        batch_size = features.size(0)
+        box_list = []
+        
+        for b in range(batch_size):
+            mask = (batch_indices == b)
+            if mask.any():
+                box_list.append(boxes[mask])
+        
+        if len(box_list) == 0:
+            # No boxes, return empty tensor
+            device = features.device
+            dtype = features.dtype
+            return torch.zeros((rois5.size(0), features.size(1), self.output_size[0], self.output_size[1]), 
+                              dtype=dtype, device=device)
+        
+        # torchvision roi_align expects List[Tensor[N, 4]] and outputs [sum(N), C, H, W]
+        pooled = tv_roi_align(features, box_list, self.output_size,
+                              spatial_scale=self.spatial_scale,
+                              sampling_ratio=2, aligned=False)
+        
+        # Reorder to match original format (maintain batch order)
+        # Create output tensor
+        device = features.device
+        dtype = features.dtype
+        output = torch.zeros((rois5.size(0), features.size(1), self.output_size[0], self.output_size[1]), 
+                            dtype=dtype, device=device)
+        
+        idx = 0
+        for b in range(batch_size):
+            mask = (batch_indices == b)
+            if mask.any():
+                n_boxes = mask.sum().item()
+                output[mask] = pooled[idx:idx+n_boxes]
+                idx += n_boxes
+        
+        return output
+
+
+class TVRoIPool(nn.Module):
+    """Wrapper for torchvision.ops.roi_pool to match the old _RoIPooling interface."""
+    def __init__(self, pooled_h, pooled_w, spatial_scale):
+        super(TVRoIPool, self).__init__()
+        self.output_size = (pooled_h, pooled_w)
+        self.spatial_scale = spatial_scale
+
+    def forward(self, features, rois5):
+        # rois5: [K, 5] with (batch_idx, x1, y1, x2, y2)
+        batch_indices = rois5[:, 0].long()
+        boxes = rois5[:, 1:5]  # [K, 4] with (x1, y1, x2, y2)
+        
+        # Group boxes by batch index
+        batch_size = features.size(0)
+        box_list = []
+        
+        for b in range(batch_size):
+            mask = (batch_indices == b)
+            if mask.any():
+                box_list.append(boxes[mask])
+        
+        if len(box_list) == 0:
+            device = features.device
+            dtype = features.dtype
+            return torch.zeros((rois5.size(0), features.size(1), self.output_size[0], self.output_size[1]), 
+                              dtype=dtype, device=device)
+        
+        # torchvision roi_pool expects List[Tensor[N, 4]] and outputs [sum(N), C, H, W]
+        pooled = tv_roi_pool(features, box_list, self.output_size,
+                             spatial_scale=self.spatial_scale)
+        
+        # Reorder to match original format
+        device = features.device
+        dtype = features.dtype
+        output = torch.zeros((rois5.size(0), features.size(1), self.output_size[0], self.output_size[1]), 
+                            dtype=dtype, device=device)
+        
+        idx = 0
+        for b in range(batch_size):
+            mask = (batch_indices == b)
+            if mask.any():
+                n_boxes = mask.sum().item()
+                output[mask] = pooled[idx:idx+n_boxes]
+                idx += n_boxes
+        
+        return output
+
+
+class TVRoICrop(nn.Module):
+    """Replacement for _RoICrop using roi_align for crop operation."""
+    def __init__(self):
+        super(TVRoICrop, self).__init__()
+
+    def forward(self, features, grid):
+        # grid is [N, H, W, 2] with normalized coordinates
+        # This is a simplified version - the original crop used bilinear sampling
+        # We'll use grid_sample as a replacement
+        batch_size, channels, h, w = features.size()
+        n_rois = grid.size(0)
+        
+        # Normalize grid from [-1, 1] to [0, 1] if needed, or use as-is
+        # grid_sample expects grid in range [-1, 1] for (x, y)
+        # Original grid might be in pixel coordinates, need to check
+        
+        # For simplicity, use roi_align on a bounding box that covers the grid
+        # This is an approximation - the exact crop behavior might differ
+        # But for most cases, roi_align should work as a replacement
+        device = features.device
+        dtype = features.dtype
+        
+        # Extract bounding boxes from grid (min/max of grid coordinates)
+        # This is a heuristic - the original crop used affine grid sampling
+        # For now, we'll use a simple roi_align with a bounding box
+        # In practice, you might want to set POOLING_MODE to 'align' instead
+        return features  # Placeholder - crop mode is complex, recommend using 'align' mode
 
 
 class _fasterRCNN(nn.Module):
@@ -40,11 +170,12 @@ class _fasterRCNN(nn.Module):
         # define rpn
         self.RCNN_rpn = _RPN(self.dout_base_model)
         self.RCNN_proposal_target = _ProposalTargetLayer(self.n_classes)
-        self.RCNN_roi_pool = _RoIPooling(cfg.POOLING_SIZE, cfg.POOLING_SIZE, 1.0 / 16.0)
-        self.RCNN_roi_align = RoIAlignAvg(cfg.POOLING_SIZE, cfg.POOLING_SIZE, 1.0 / 16.0)
+        # Use torchvision ROI ops instead of custom CUDA extensions
+        self.RCNN_roi_pool = TVRoIPool(cfg.POOLING_SIZE, cfg.POOLING_SIZE, 1.0 / 16.0)
+        self.RCNN_roi_align = TVRoIAlignAvg(cfg.POOLING_SIZE, cfg.POOLING_SIZE, 1.0 / 16.0)
 
         self.grid_size = cfg.POOLING_SIZE * 2 if cfg.CROP_RESIZE_WITH_MAX_POOL else cfg.POOLING_SIZE
-        self.RCNN_roi_crop = _RoICrop()
+        self.RCNN_roi_crop = TVRoICrop()
 
 
     def forward(self, im_data_list, im_info_list, gt_boxes_list, num_boxes_list, average_shot=None,
@@ -54,6 +185,7 @@ class _fasterRCNN(nn.Module):
             prn_data = im_data_list[0]  # len(metaclass)*4*224*224
             attentions = self.prn_network(prn_data)
             return attentions
+        
         # extract attentions for training
         if self.meta_train and self.training:
             prn_data = im_data_list[0]  # len(metaclass)*4*224*224
@@ -97,10 +229,9 @@ class _fasterRCNN(nn.Module):
 
         # do roi pooling based on predicted rois
         if cfg.POOLING_MODE == 'crop':
-            # pooled_feat_anchor = _crop_pool_layer(base_feat, rois.view(-1, 5))
-            grid_xy = _affine_grid_gen(rois.view(-1, 5), base_feat.size()[2:], self.grid_size)
-            grid_yx = torch.stack([grid_xy.data[:, :, :, 1], grid_xy.data[:, :, :, 0]], 3).contiguous()
-            pooled_feat = self.RCNN_roi_crop(base_feat, Variable(grid_yx).detach())
+            # Crop mode is complex with custom CUDA extensions
+            # Use roi_align as a replacement for crop mode
+            pooled_feat = self.RCNN_roi_align(base_feat, rois.view(-1, 5))
             if cfg.CROP_RESIZE_WITH_MAX_POOL:
                 pooled_feat = F.max_pool2d(pooled_feat, 2, 2)
         elif cfg.POOLING_MODE == 'align':
@@ -117,7 +248,7 @@ class _fasterRCNN(nn.Module):
             rcnn_loss_bbox = []
             # pooled feature maps need to operate channel-wise multiplication with the corresponding class's attentions of every roi of image
             for b in range(batch_size):
-                zero = Variable(torch.FloatTensor([0]).cuda())
+                zero = Variable(torch.FloatTensor([0]).to(rois_label.device))
                 proposal_labels = rois_label[b * 128:(b + 1) * 128].data.cpu().numpy()[0]
                 unique_labels = list(np.unique(proposal_labels)) # the unique rois labels of the input image
                 for i in range(attentions.size(0)):  # attentions len(attentions)*2048
@@ -158,7 +289,8 @@ class _fasterRCNN(nn.Module):
             # meta attentions loss
             if self.meta_loss:
                 attentions_score = self.Meta_cls_score(attentions)
-                meta_loss = F.cross_entropy(attentions_score, Variable(torch.cat(prn_cls,dim=0).cuda()))
+                prn_cls_cat = torch.cat(prn_cls, dim=0).to(attentions.device)
+                meta_loss = F.cross_entropy(attentions_score, Variable(prn_cls_cat))
             else:
                 meta_loss = 0
 

@@ -30,6 +30,11 @@ from model.faster_rcnn.resnet import resnet
 import pickle
 from datasets.metadata import MetaDataset
 from collections import OrderedDict
+from tqdm import tqdm
+
+import warnings
+#warnings.filterwarnings("ignore", category=UserWarning)
+
 
 def parse_args():
     """
@@ -63,17 +68,21 @@ def parse_args():
     parser.add_argument('--nw', dest='num_workers',
                         help='number of worker to load data',
                         default=0, type=int)
-    parser.add_argument('--cuda', dest='cuda', default=True, type=bool,
-                        help='whether use CUDA')
+    # Proper boolean flags for CUDA
+    parser.add_argument('--cuda', dest='cuda', action='store_true',
+                        help='enable CUDA')
+    parser.add_argument('--no-cuda', dest='cuda', action='store_false',
+                        help='disable CUDA')
+    parser.set_defaults(cuda=True)
     parser.add_argument('--bs', dest='batch_size',
                         help='batch_size',
                         default=1, type=int)
-    parser.add_argument('--cag', dest='class_agnostic', default=False, type=bool,
+    parser.add_argument('--cag', dest='class_agnostic', action='store_true',
                         help='whether perform class_agnostic bbox regression')
     # Define meta parameters
-    parser.add_argument('--meta_train', dest='meta_train', default=False, type=bool,
+    parser.add_argument('--meta_train', dest='meta_train', action='store_true',
                         help='whether perform meta training')
-    parser.add_argument('--meta_loss', dest='meta_loss', default=False, type=bool,
+    parser.add_argument('--meta_loss', dest='meta_loss', action='store_true',
                         help='whether perform adding meta loss')
     parser.add_argument('--phase', dest='phase',
                         help='the phase of training process',
@@ -101,9 +110,8 @@ def parse_args():
                         help='training session',
                         default=1, type=int)
     # resume trained model
-    parser.add_argument('--r', dest='resume',
-                        help='resume checkpoint or not',
-                        default=False, type=bool)
+    parser.add_argument('--resume', dest='resume', action='store_true',
+                        help='resume checkpoint or not')
     parser.add_argument('--checksession', dest='checksession',
                         help='checksession to load model',
                         default=1, type=int)
@@ -114,9 +122,11 @@ def parse_args():
                         help='checkpoint to load model',
                         default=21985, type=int)
     # log and diaplay
-    parser.add_argument('--use_tfboard', dest='use_tfboard',
-                        help='whether use tensorflow tensorboard',
-                        default=True, type=bool)
+    parser.add_argument('--use_tfboard', dest='use_tfboard', action='store_true',
+                        help='enable tensorflow tensorboard')
+    parser.add_argument('--no-tfboard', dest='use_tfboard', action='store_false',
+                        help='disable tensorflow tensorboard')
+    parser.set_defaults(use_tfboard=True)
     parser.add_argument('--log_dir', dest='log_dir',
                         help='directory to save logs', default='logs',
                         type=str)
@@ -180,12 +190,15 @@ if __name__ == '__main__':
     cfg.TRAIN.META_TYPE = args.meta_type
 
     cfg.USE_GPU_NMS = args.cuda
+
     if args.cuda:
         cfg.CUDA = True
 
     args.cfg_file = "cfgs/res101_ms.yml"
+    args.cfg_file = None
     if args.cfg_file is not None:
         cfg_from_file(args.cfg_file)
+
     if args.set_cfgs is not None:
         cfg_from_list(args.set_cfgs)
 
@@ -194,6 +207,9 @@ if __name__ == '__main__':
     np.random.seed(cfg.RNG_SEED)
     if torch.cuda.is_available() and not args.cuda:
         print("WARNING: You have a CUDA device, so you should probably run with --cuda")
+
+    print(f"\nTRAINING PHASE: {args.phase}")
+
     if args.phase == 1:
         # First phase only use the base classes
         shots = 200
@@ -203,7 +219,7 @@ if __name__ == '__main__':
             metaclass = cfg.TRAIN.BASECLASSES_SECOND
         if args.meta_type == 3:  #  use the third sets of base classes
             metaclass = cfg.TRAIN.BASECLASSES_THIRD
-    else:
+    else: 
         # Second phase only use fewshot number of base and novel classes
         shots = args.shots
         if args.meta_type == 1:  #  use the first sets of all classes
@@ -212,15 +228,19 @@ if __name__ == '__main__':
             metaclass = cfg.TRAIN.ALLCLASSES_SECOND
         if args.meta_type == 3:  #  use the third sets of all classes
             metaclass = cfg.TRAIN.ALLCLASSES_THIRD
+    
     # prepare meta sets for meta training
+    print(f"META TRAINING: {args.meta_train}")
     if args.meta_train:
         # construct the input dataset of PRN network
+        
         img_size = 224
         if args.phase == 1:
             img_set = [('2007', 'trainval'), ('2012', 'trainval')]
         else:
             img_set = [('2007', 'trainval')]
-        metadataset = MetaDataset('data/VOCdevkit2007',
+
+        metadataset = MetaDataset(os.path.abspath('./data'),
                                      img_set, metaclass, img_size, shots=shots, shuffle=True,phase = args.phase)
 
         metaloader = torch.utils.data.DataLoader(metadataset, batch_size=1, shuffle=False, num_workers=0,
@@ -228,8 +248,10 @@ if __name__ == '__main__':
 
 
     imdb, roidb, ratio_list, ratio_index = combined_roidb(args.imdb_name)
+    
     # filter roidb for the second phase
     if args.phase == 2:
+        print(f"\nFilter class roidb for NOVEL CLASS with {args.shots} shots.")
         roidb = filter_class_roidb(roidb, args.shots, imdb)
         ratio_list, ratio_index = rank_roidb_ratio(roidb)
         imdb.set_roidb(roidb)
@@ -248,9 +270,13 @@ if __name__ == '__main__':
                                              sampler=sampler_batch, num_workers=args.num_workers, pin_memory=False)
 
     # initilize the network here
+
+    
+
     if args.net == 'metarcnn':
+        print("\nModel net: META_RCNN")
         fasterRCNN = resnet(imdb.classes, 101, pretrained=True, class_agnostic=args.class_agnostic,
-                            meta_train=args.meta_train, meta_loss=args.meta_loss)
+                            meta_train=args.meta_train, meta_loss=args.meta_train)
     fasterRCNN.create_architecture()
 
     # initilize the optimizer here
@@ -277,14 +303,16 @@ if __name__ == '__main__':
         load_name = os.path.join(output_dir,
                                  '{}_metarcnn_{}_{}_{}.pth'.format(args.dataset, args.checksession,
                                                                    args.checkepoch, args.checkpoint))
-        print("loading checkpoint %s" % (load_name))
+        print("\nCHECKPOINT: loading checkpoint %s" % (load_name))
         checkpoint = torch.load(load_name)
         args.session = checkpoint['session']
         args.start_epoch = checkpoint['epoch']
+
         # the number of classes in second phase is different from first phase
         if args.phase == 2:
+            print(f"\nPhase {args.phase}: Reinit RCNN_cls_score & RCNN_bbox_pred heads for novel classes")
             new_state_dict = OrderedDict()
-            # initilize params of RCNN_cls_score and RCNN_bbox_pred for second phase
+            # initilize params of RCNN_cls_score and RCNN_bbox_pred for second phase, newly train 2 heads on NOVEL CLASS
             RCNN_cls_score = nn.Linear(2048, imdb.num_classes)
             RCNN_bbox_pred = nn.Linear(2048, 4 * imdb.num_classes)
             for k, v in checkpoint['model'].items():
@@ -299,7 +327,8 @@ if __name__ == '__main__':
                 if 'RCNN_bbox_pred.bias' in k:
                     new_state_dict[name] = RCNN_bbox_pred.bias
             fasterRCNN.load_state_dict(new_state_dict)
-        elif args.phase == 1:
+        elif args.phase == 1: 
+            print(f"\nPhase {args.phase}: loading from checkpoint ")
             fasterRCNN.load_state_dict(checkpoint['model'])
             optimizer.load_state_dict(checkpoint['optimizer'])
             lr = optimizer.param_groups[0]['lr']
@@ -309,47 +338,47 @@ if __name__ == '__main__':
         print("loaded checkpoint %s" % (load_name))
 
     iters_per_epoch = int(train_size / args.batch_size)
+    
+    print("\n" + "=" * 60)
+    print("Starting training...")
+    print("Total epochs: {}, Iterations per epoch: {}".format(args.max_epochs, iters_per_epoch))
+    print("=" * 60)
 
     for epoch in range(args.start_epoch, args.max_epochs):
         fasterRCNN.train()
         loss_temp = 0
+        epoch_start = time.time()
         start = time.time()
 
+        print("\n[Epoch {}/{}] Starting...".format(epoch, args.max_epochs - 1))
+
         if epoch % (args.lr_decay_step + 1) == 0:
+            old_lr = lr
             adjust_learning_rate(optimizer, args.lr_decay_gamma)
             lr *= args.lr_decay_gamma
+            print("[Epoch {}/{}] Learning rate decayed: {:.2e} -> {:.2e}".format(epoch, args.max_epochs - 1, old_lr, lr))
 
         data_iter = iter(dataloader)
         meta_iter = iter(metaloader)
-        for step in range(iters_per_epoch):
+        for step in tqdm(range(iters_per_epoch), desc="Epoch {}".format(epoch), total=iters_per_epoch):
+            #print("Fetching data...")
             try:
                 data = next(data_iter)
+                #print("Got data.")
             except:
                 data_iter = iter(dataloader)
                 data = next(data_iter)
+                #print("Got data.")
 
             im_data_list = []
             im_info_list = []
             gt_boxes_list = []
             num_boxes_list = []
 
-            # initilize the tensor holder here.
-            im_data = torch.FloatTensor(1)
-            im_info = torch.FloatTensor(1)
-            num_boxes = torch.LongTensor(1)
-            gt_boxes = torch.FloatTensor(1)
-            # ship to cuda
-            if args.cuda:
-                im_data = im_data.cuda()
-                im_info = im_info.cuda()
-                num_boxes = num_boxes.cuda()
-                gt_boxes = gt_boxes.cuda()
-            # make variable
-            im_data = Variable(im_data)
-            im_info = Variable(im_info)
-            num_boxes = Variable(num_boxes)
-            gt_boxes = Variable(gt_boxes)
-
+            # Initialize device for tensors
+            device = 'cuda' if args.cuda else 'cpu'
+            
+            ### PROVIDE PRN DATA
             if args.meta_train:
                 # get prn network input data
                 try:
@@ -358,23 +387,41 @@ if __name__ == '__main__':
                     meta_iter = iter(metaloader)
                     prndata, prncls = next(meta_iter)
 
-                im_data_list.append(Variable(torch.cat(prndata,dim=0).cuda()))
+                # prndata from DataLoader with batch_size=1 has shape [1, N, 4, 224, 224]
+                # We need [N, 4, 224, 224] for the network
+                if isinstance(prndata, (list, tuple)):
+                    # If it's a list/tuple, concatenate first then handle batch dim
+                    prn_tensor = torch.cat(prndata, dim=0)
+                else:
+                    prn_tensor = prndata
+                
+                # Remove the batch dimension added by DataLoader
+                if prn_tensor.dim() == 5:
+                    prn_tensor = prn_tensor.squeeze(0)  # [1, N, 4, 224, 224] -> [N, 4, 224, 224]
+                
+                if args.cuda:
+                    prn_tensor = prn_tensor.cuda()
+                im_data_list.append(Variable(prn_tensor))
                 im_info_list.append(prncls)
-                im_data.data.resize_(data[0].size()).copy_(data[0])
-                im_info.data.resize_(data[1].size()).copy_(data[1])
-                gt_boxes.data.resize_(data[2].size()).copy_(data[2])
-                num_boxes.data.resize_(data[3].size()).copy_(data[3])
+                
+                # Create tensors directly from data instead of resizing
+                im_data = Variable(data[0].to(device) if args.cuda else data[0])
+                im_info = Variable(data[1].to(device) if args.cuda else data[1])
+                gt_boxes = Variable(data[2].to(device) if args.cuda else data[2])
+                num_boxes = Variable(data[3].to(device) if args.cuda else data[3])
+                
                 im_data_list.append(im_data)
                 im_info_list.append(im_info)
                 gt_boxes_list.append(gt_boxes)
                 num_boxes_list.append(num_boxes)
 
             else:
-
-                im_data.data.resize_(data[0].size()).copy_(data[0])
-                im_info.data.resize_(data[1].size()).copy_(data[1])
-                gt_boxes.data.resize_(data[2].size()).copy_(data[2])
-                num_boxes.data.resize_(data[3].size()).copy_(data[3])
+                # Create tensors directly from data instead of resizing
+                im_data = Variable(data[0].to(device) if args.cuda else data[0])
+                im_info = Variable(data[1].to(device) if args.cuda else data[1])
+                gt_boxes = Variable(data[2].to(device) if args.cuda else data[2])
+                num_boxes = Variable(data[3].to(device) if args.cuda else data[3])
+                
                 im_data_list.append(im_data)
                 im_info_list.append(im_info)
                 gt_boxes_list.append(gt_boxes)
@@ -382,10 +429,12 @@ if __name__ == '__main__':
 
             fasterRCNN.zero_grad()
 
+            #print("Forward start...")
             rois, rpn_loss_cls, rpn_loss_box, \
             RCNN_loss_cls, RCNN_loss_bbox, \
             rois_label, cls_prob, bbox_pred, meta_loss = fasterRCNN(im_data_list, im_info_list, gt_boxes_list,
                                                                     num_boxes_list)
+            #print("Forward done.")
 
             if args.meta_train:
                 loss = rpn_loss_cls.mean() + rpn_loss_box.mean() + sum(RCNN_loss_cls) / args.batch_size + sum(
@@ -399,8 +448,10 @@ if __name__ == '__main__':
             # backward
             optimizer.zero_grad()
             loss.backward()
+
             # if args.net == "vgg16" or "res101":
             #     clip_gradient(fasterRCNN, 10.)
+
             optimizer.step()
 
             torch.cuda.empty_cache()
@@ -410,15 +461,20 @@ if __name__ == '__main__':
                 if step > 0:
                     loss_temp /= args.disp_interval  # loss_temp is aver loss
 
-                loss_rpn_cls = rpn_loss_cls.data[0]
-                loss_rpn_box = rpn_loss_box.data[0]
+                loss_rpn_cls = rpn_loss_cls.item()
+                loss_rpn_box = rpn_loss_box.item()
                 if not args.meta_train:
-                    loss_rcnn_cls = RCNN_loss_cls.data[0]
-                    loss_rcnn_box = RCNN_loss_bbox.data[0]
+                    loss_rcnn_cls = RCNN_loss_cls.item()
+                    loss_rcnn_box = RCNN_loss_bbox.item()
                 else:
-                    loss_rcnn_cls = sum(RCNN_loss_cls) / args.batch_size
-                    loss_rcnn_box = sum(RCNN_loss_bbox) / args.batch_size
-                    loss_metarcnn = meta_loss / len(metaclass)
+                    # Detach tensors before converting to float for printing to avoid warning
+                    loss_rcnn_cls_val = sum(RCNN_loss_cls) / args.batch_size
+                    loss_rcnn_box_val = sum(RCNN_loss_bbox) / args.batch_size
+                    loss_metarcnn_val = meta_loss / len(metaclass)
+                    
+                    loss_rcnn_cls = loss_rcnn_cls_val.detach().item() if isinstance(loss_rcnn_cls_val, torch.Tensor) else float(loss_rcnn_cls_val)
+                    loss_rcnn_box = loss_rcnn_box_val.detach().item() if isinstance(loss_rcnn_box_val, torch.Tensor) else float(loss_rcnn_box_val)
+                    loss_metarcnn = loss_metarcnn_val.detach().item() if isinstance(loss_metarcnn_val, torch.Tensor) else float(loss_metarcnn_val)
 
                 fg_cnt = torch.sum(rois_label.data.ne(0))
                 bg_cnt = rois_label.data.numel() - fg_cnt
@@ -465,9 +521,10 @@ if __name__ == '__main__':
             'pooling_mode': cfg.POOLING_MODE,
             'class_agnostic': args.class_agnostic,
         }, save_name)
-    print('save model: {}'.format(save_name))
-    end = time.time()
-    print(end - start)
+        epoch_end = time.time()
+        epoch_time = epoch_end - epoch_start
+        print('[Epoch {}/{}] Completed. Time: {:.2f}s ({:.2f}m)'.format(epoch, args.max_epochs - 1, epoch_time, epoch_time / 60))
+        print('Model saved: {}'.format(save_name))
 
     if args.meta_train: # to extract the mean classes attentions of shots for testing
         class_attentions = collections.defaultdict(list)
@@ -478,14 +535,24 @@ if __name__ == '__main__':
             im_info_list = []
             gt_boxes_list = []
             num_boxes_list = []
-            im_data = torch.FloatTensor(1)
+
+
+            # Process prndata just like in the training loop
+            if isinstance(prndata, (list, tuple)):
+                prn_tensor = torch.cat(prndata, dim=0)
+            else:
+                prn_tensor = prndata
+            
+            if prn_tensor.dim() == 5:
+                prn_tensor = prn_tensor.squeeze(0)  # [1, N, 4, 224, 224] -> [N, 4, 224, 224]
+
             if args.cuda:
-                im_data = im_data.cuda()
-            im_data = Variable(im_data, volatile=True)
-            im_data.data.resize_(prndata.squeeze(0).size()).copy_(prndata.squeeze(0))
-            im_data_list.append(im_data)
-            attentions = fasterRCNN(im_data_list, im_info_list, gt_boxes_list, num_boxes_list,
-                                            average_shot=True)
+                prn_tensor = prn_tensor.cuda()
+            im_data_list.append(Variable(prn_tensor))
+
+            attentions = fasterRCNN(im_data_list, im_info_list, gt_boxes_list, num_boxes_list, average_shot=True)
+            
+            
             for idx, cls in enumerate(prncls):
                 class_attentions[int(cls)].append(attentions[idx])
         # calculate mean attention vectors of every class

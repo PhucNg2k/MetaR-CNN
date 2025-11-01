@@ -5,7 +5,14 @@ from torch.autograd import Variable
 import numpy as np
 import torchvision.models as models
 from model.utils.config import cfg
-from model.roi_crop.functions.roi_crop import RoICropFunction
+# RoICropFunction is no longer needed - we use torchvision ops instead
+# Keep import optional for backward compatibility with debug/test code
+try:
+    from model.roi_crop.functions.roi_crop import RoICropFunction
+except (ImportError, ModuleNotFoundError):
+    # torch.utils.ffi was removed in newer PyTorch versions
+    # RoICropFunction is not needed for training/testing anymore
+    RoICropFunction = None
 import cv2
 import pdb
 import random
@@ -238,11 +245,17 @@ def compare_grid_sample():
     grad_input_off = grad_inputs[0]
 
 
-    crf = RoICropFunction()
-    grid_yx = torch.stack([grid_clone.data[:,:,:,1], grid_clone.data[:,:,:,0]], 3).contiguous().cuda()
-    out_stn = crf.forward(input_p, grid_yx)
-    grad_inputs = crf.backward(grad_outputs_clone.data)
-    grad_input_stn = grad_inputs[0]
-    pdb.set_trace()
+    if RoICropFunction is None:
+        # Legacy CUDA extension not available - skip this debug code
+        print("Warning: RoICropFunction not available (torch.utils.ffi removed in newer PyTorch)")
+        print("Skipping crop function comparison in debug code.")
+        grad_input_stn = grad_input_off.data  # Use official version as fallback
+    else:
+        crf = RoICropFunction()
+        grid_yx = torch.stack([grid_clone.data[:,:,:,1], grid_clone.data[:,:,:,0]], 3).contiguous().cuda()
+        out_stn = crf.forward(input_p, grid_yx)
+        grad_inputs = crf.backward(grad_outputs_clone.data)
+        grad_input_stn = grad_inputs[0]
+        pdb.set_trace()
 
     delta = (grad_input_off.data - grad_input_stn).sum()

@@ -22,7 +22,7 @@ def prepare_roidb(imdb):
   roidb = imdb.roidb
   if not (imdb.name.startswith('coco') or imdb.name.startswith('vg')):
     sizes = [PIL.Image.open(imdb.image_path_at(i)).size
-         for i in range(imdb.num_images)]
+            for i in range(imdb.num_images)]
          
   for i in range(len(imdb.image_index)):
     roidb[i]['img_id'] = imdb.image_id_at(i)
@@ -60,10 +60,13 @@ def update_keyvalue(rdb, idx):
 
 def filter_class_roidb(roidb, shot, imdb):
   class_count = collections.defaultdict(int)
+  
   for cls in range(1, len(imdb.classes)):
       class_count[cls] = 0
+  
   new_roidb = []
   length = len(roidb) // 2 # consider the flipped
+
   for idx, rdb in enumerate(roidb[:length]):
     boxes = []
     gt_classes = []
@@ -77,8 +80,10 @@ def filter_class_roidb(roidb, shot, imdb):
     max_classes_flipped = []
     max_overlaps_flipped = []
     rdb_flipped = roidb[idx + length]
+    
     for i in range(len(rdb['gt_classes'])):
       cls_id = rdb['gt_classes'][i]
+      # NOVEL CLASS
       if class_count[cls_id] < shot and cls_id > 15:
         boxes.append(rdb['boxes'][i])
         gt_classes.append(rdb['gt_classes'][i])
@@ -93,6 +98,7 @@ def filter_class_roidb(roidb, shot, imdb):
         max_overlaps_flipped.append(rdb_flipped['max_overlaps'][i])
         class_count[cls_id] += 1
 
+      # BASE CLASSES
       elif cls_id <= 15:
         boxes.append(rdb['boxes'][i])
         gt_classes.append(rdb['gt_classes'][i])
@@ -189,7 +195,7 @@ def combined_roidb(imdb_names, training=True):
   
   def get_roidb(imdb_name):
     imdb = get_imdb(imdb_name)
-    print('Loaded dataset `{:s}` for training'.format(imdb.name))
+    print('\nLoaded dataset `{:s}` for training'.format(imdb.name))
     imdb.set_proposal_method(cfg.TRAIN.PROPOSAL_METHOD) #gt
     print('Set proposal method: {:s}'.format(cfg.TRAIN.PROPOSAL_METHOD))
     roidb = get_training_roidb(imdb)

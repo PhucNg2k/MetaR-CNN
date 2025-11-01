@@ -123,8 +123,10 @@ class _ProposalTargetLayer(nn.Module):
         offset = torch.arange(0, batch_size)*gt_boxes.size(1)
         offset = offset.view(-1, 1).type_as(gt_assignment) + gt_assignment
         
-        labels = gt_boxes[:,:,4].contiguous().view(-1).index(offset.view(-1))\
-                                                            .view(batch_size, -1)
+        # Use tensor indexing instead of .index() method (which doesn't exist in PyTorch)
+        gt_labels_flat = gt_boxes[:,:,4].contiguous().view(-1)
+        offset_flat = offset.view(-1)
+        labels = gt_labels_flat[offset_flat].view(batch_size, -1)
 
         labels_batch = labels.new(batch_size, rois_per_image).zero_()
         rois_batch  = all_rois.new(batch_size, rois_per_image, 5).zero_() # get rois_per_image front of rois
@@ -140,6 +142,9 @@ class _ProposalTargetLayer(nn.Module):
             bg_inds = torch.nonzero((max_overlaps[i] < cfg.TRAIN.BG_THRESH_HI) &
                                     (max_overlaps[i] >= cfg.TRAIN.BG_THRESH_LO)).view(-1)
             bg_num_rois = bg_inds.numel()
+            
+            # Initialize in case of edge case
+            device = gt_boxes.device if hasattr(gt_boxes, 'device') else fg_inds.device if fg_num_rois > 0 else bg_inds.device if bg_num_rois > 0 else 'cpu'
 
             if fg_num_rois > 0 and bg_num_rois > 0:
                 # sampling fg
@@ -168,6 +173,7 @@ class _ProposalTargetLayer(nn.Module):
                 rand_num = np.floor(np.random.rand(rois_per_image) * fg_num_rois)
                 rand_num = torch.from_numpy(rand_num).type_as(gt_boxes).long()
                 fg_inds = fg_inds[rand_num]
+                bg_inds = torch.zeros(0, dtype=torch.long, device=gt_boxes.device)  # Empty bg_inds
                 fg_rois_per_this_image = rois_per_image
                 bg_rois_per_this_image = 0
             elif bg_num_rois > 0 and fg_num_rois == 0:
@@ -177,10 +183,26 @@ class _ProposalTargetLayer(nn.Module):
                 rand_num = torch.from_numpy(rand_num).type_as(gt_boxes).long()
 
                 bg_inds = bg_inds[rand_num]
+                fg_inds = torch.zeros(0, dtype=torch.long, device=gt_boxes.device)  # Empty fg_inds
                 bg_rois_per_this_image = rois_per_image
                 fg_rois_per_this_image = 0
             else:
-                raise ValueError("bg_num_rois = 0 and fg_num_rois = 0, this should not happen!")
+                # Handle edge case: no valid foreground or background ROIs
+                # This can happen if proposals don't overlap with ground truth
+                # Use all ROIs as background and continue
+                print("Warning: bg_num_rois = 0 and fg_num_rois = 0 for image {}. Using all proposals as background.".format(i))
+                # Use all ROIs as background
+                fg_inds = torch.zeros(0, dtype=torch.long, device=gt_boxes.device)
+                if num_proposal > 0:
+                    keep_all = torch.arange(0, min(num_proposal, rois_per_image), dtype=torch.long, device=gt_boxes.device)
+                    bg_inds = keep_all
+                    bg_rois_per_this_image = min(num_proposal, rois_per_image)
+                    fg_rois_per_this_image = 0
+                else:
+                    # No proposals at all - use dummy indices (shouldn't happen)
+                    bg_inds = torch.zeros(0, dtype=torch.long, device=gt_boxes.device)
+                    bg_rois_per_this_image = 0
+                    fg_rois_per_this_image = 0
                 
             # The indices that we're selecting (both fg and bg)
             keep_inds = torch.cat([fg_inds, bg_inds], 0)

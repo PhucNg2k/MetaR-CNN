@@ -18,7 +18,7 @@ cfg = __C
 #
 __C.TRAIN = edict()
 
-# Initial learning rate
+# Initial learning rateE
 __C.TRAIN.LEARNING_RATE = 0.001
 
 __C.TRAIN.META_TYPE = 1
@@ -34,6 +34,7 @@ __C.TRAIN.BASECLASSES_FIRST = ['aeroplane', 'bicycle', 'boat',
                              'person', 'pottedplant',
                              'sheep', 'train', 'tvmonitor']
 
+###############################
 __C.TRAIN.ALLCLASSES_SECOND = ['bicycle', 'bird', 'boat', 'bus', 'car', 'cat', 'chair', 'diningtable', 'dog', 'motorbike',
                          'person', 'pottedplant', 'sheep', 'train', 'tvmonitor', 'aeroplane', 'bottle', 'cow',
                          'horse', 'sofa']
@@ -43,6 +44,7 @@ __C.TRAIN.BASECLASSES_SECOND = ['bicycle', 'bird', 'boat', 'bus',
                              'dog', 'motorbike','person', 'pottedplant',
                             'sheep','train', 'tvmonitor']
 
+################################
 __C.TRAIN.ALLCLASSES_THIRD = ['aeroplane', 'bicycle', 'bird', 'bottle', 'bus', 'car', 'chair', 'cow', 'diningtable',
                          'dog', 'horse', 'person', 'pottedplant', 'train', 'tvmonitor', 'boat', 'cat', 'motorbike',
                          'sheep', 'sofa']
@@ -50,6 +52,7 @@ __C.TRAIN.ALLCLASSES_THIRD = ['aeroplane', 'bicycle', 'bird', 'bottle', 'bus', '
 __C.TRAIN.BASECLASSES_THIRD = ['aeroplane', 'bicycle', 'bird','bottle',
                              'bus', 'car', 'chair','cow', 'diningtable',
                              'dog', 'horse','person', 'pottedplant', 'train', 'tvmonitor']
+
 ####
 # Momentum
 __C.TRAIN.MOMENTUM = 0.9
@@ -297,8 +300,8 @@ __C.EPS = 1e-14
 __C.ROOT_DIR = osp.abspath(osp.join(osp.dirname(__file__), '..', '..', '..'))
 __C.ROOT_DATA = '/'
 # Data directory
-#__C.DATA_DIR = osp.abspath(osp.join(__C.ROOT_DIR, 'data'))
-__C.DATA_DIR = './data'
+__C.DATA_DIR = osp.abspath(osp.join(__C.ROOT_DIR, 'data'))
+#__C.DATA_DIR = './data'
 
 # Name (or path to) the matlab executable
 __C.MATLAB = 'matlab'
